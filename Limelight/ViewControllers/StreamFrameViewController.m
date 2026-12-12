@@ -658,6 +658,29 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     // This logic comes from Kodi and MrMC
     if (streamActive) {
         BOOL hdr = LiGetCurrentHostDisplayHdrMode();
+        // Only switch the TV to HDR once the host has stayed in HDR for a while. The stream always starts in HDR
+        // when "Request HDR" is on, and a host-side launcher may drop back to SDR a few seconds later (SDR menu):
+        // waiting avoids two needless HDMI renegotiations (two black screens) at the start. SDR is applied at once.
+        static NSDate* hdrDepuis = nil;
+        static const NSTimeInterval HDR_STABLE = 10.0;
+        if (hdr) {
+            if (hdrDepuis == nil) {
+                hdrDepuis = [NSDate date];
+            }
+            NSTimeInterval ecoule = -[hdrDepuis timeIntervalSinceNow];
+            if (ecoule < HDR_STABLE) {
+                hdr = NO;
+                __weak StreamFrameViewController* moi = self;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((HDR_STABLE - ecoule + 0.1) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    // Only if the stream is still on screen and the host is still in HDR
+                    if (moi != nil && moi.view.window != nil && LiGetCurrentHostDisplayHdrMode()) {
+                        [moi updatePreferredDisplayMode:YES];
+                    }
+                });
+            }
+        } else {
+            hdrDepuis = nil;
+        }
         // tvOS only offers NTSC-family rates (59.94, 29.97, 23.976) as HDR modes: an exact 60.00 Hz request has no
         // HDR match and tvOS falls back to the SDR 60 Hz mode (tested on Apple TV 4K + LG G5, 12/12/2026).
         float frequence = [_settings.framerate floatValue];
