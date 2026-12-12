@@ -658,6 +658,12 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     // This logic comes from Kodi and MrMC
     if (streamActive) {
         BOOL hdr = LiGetCurrentHostDisplayHdrMode();
+        // tvOS only offers NTSC-family rates (59.94, 29.97, 23.976) as HDR modes: an exact 60.00 Hz request has no
+        // HDR match and tvOS falls back to the SDR 60 Hz mode (tested on Apple TV 4K + LG G5, 12/12/2026).
+        float frequence = [_settings.framerate floatValue];
+        if (frequence == 60.0f || frequence == 30.0f || frequence == 24.0f) {
+            frequence = frequence * 1000.0f / 1001.0f;
+        }
         AVDisplayCriteria* displayCriteria = nil;
 
         // The private -initWithRefreshRate:videoDynamicRange: initializer (from Kodi and MrMC) still switches the
@@ -690,7 +696,7 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
                                                              (__bridge CFDictionaryRef)extensions,
                                                              &formatDescription);
             if (status == noErr && formatDescription != NULL) {
-                displayCriteria = [[AVDisplayCriteria alloc] initWithRefreshRate:[_settings.framerate floatValue]
+                displayCriteria = [[AVDisplayCriteria alloc] initWithRefreshRate:frequence
                                                                formatDescription:formatDescription];
                 CFRelease(formatDescription);
             }
@@ -700,11 +706,11 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
         }
 
         if (displayCriteria == nil) {
-            displayCriteria = [[AVDisplayCriteria alloc] initWithRefreshRate:[_settings.framerate floatValue]
-                                                           videoDynamicRange:hdr ? 2 : 0];
+            displayCriteria = [[AVDisplayCriteria alloc] initWithRefreshRate:frequence
+                                                           videoDynamicRange:hdr ? 4 : 1];
         }
 
-        Log(LOG_I, @"Requesting %s display mode at %.2f Hz", hdr ? "HDR10" : "SDR", [_settings.framerate floatValue]);
+        Log(LOG_I, @"Requesting %s display mode at %.3f Hz", hdr ? "HDR10" : "SDR", frequence);
         // Sunshine may announce the same HDR state several times while its encoder restarts. Asking again for the
         // same mode while tvOS is still switching cancels the switch, so only ask when the requested mode changes.
         static int dernierMode = -1;
@@ -906,14 +912,6 @@ static BOOL banHdrFait = NO; // banc n° 2 : variantes à 60 Hz
     Log(LOG_I, @"HDR is now: %s", enabled ? "active" : "inactive");
     dispatch_async(dispatch_get_main_queue(), ^{
         [self updatePreferredDisplayMode:YES];
-#if TARGET_OS_TV
-        if (enabled && !banHdrFait) {
-            banHdrFait = YES;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                [self lancerBancHdr];
-            });
-        }
-#endif
     });
 }
 
