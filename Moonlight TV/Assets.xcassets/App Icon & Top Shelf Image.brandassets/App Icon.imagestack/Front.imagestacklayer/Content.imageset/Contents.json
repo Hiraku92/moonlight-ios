@@ -2,13 +2,11 @@
   "images": [
     {
       "idiom": "tv",
-      "scale": "1x",
-      "filename": "hdr.png"
+      "scale": "1x"
     },
     {
       "idiom": "tv",
-      "scale": "2x",
-      "filename": "hdr@2.png"
+      "scale": "2x"
     }
   ],
   "info": {
