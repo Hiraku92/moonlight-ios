@@ -4,13 +4,16 @@ on:
   push:
     branches: [hdr-apple-tv]
   workflow_dispatch:
+    inputs:
+      runner:
+        default: macos-latest
 
 permissions:
   contents: write
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
