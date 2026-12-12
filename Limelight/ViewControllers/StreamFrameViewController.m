@@ -23,6 +23,7 @@
 #import <AVKit/AVDisplayManager.h>
 #import <AVKit/UIWindow.h>
 #import <CoreMedia/CoreMedia.h>
+#import <AVFoundation/AVFoundation.h>
 #endif
 
 @interface AVDisplayCriteria()
@@ -703,7 +704,12 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
         }
 
         Log(LOG_I, @"Requesting %s display mode at %.2f Hz", hdr ? "HDR10" : "SDR", [_settings.framerate floatValue]);
-        displayManager.preferredDisplayCriteria = displayCriteria;
+        // Clear the previous criteria first, so tvOS sees a new request rather than an update of the current one
+        displayManager.preferredDisplayCriteria = nil;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            displayManager.preferredDisplayCriteria = displayCriteria;
+        });
+        [self showDisplayDiagnostic:displayManager requestedHdr:hdr];
     }
     else {
         // Switch back to the default display mode
@@ -711,6 +717,49 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     }
 #endif
 }
+
+#if TARGET_OS_TV
+// Diagnostic : montre à l'écran ce que tvOS répond à la demande de mode d'affichage
+- (void) showDisplayDiagnostic:(AVDisplayManager*)displayManager requestedHdr:(BOOL)hdr {
+    void (^montrer)(NSString*) = ^(NSString* etape) {
+        static UILabel* label;
+        if (label == nil) {
+            label = [[UILabel alloc] init];
+            label.numberOfLines = 0;
+            label.font = [UIFont monospacedSystemFontOfSize:26 weight:UIFontWeightMedium];
+            label.textColor = [UIColor whiteColor];
+            label.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.7];
+            label.textAlignment = NSTextAlignmentCenter;
+        }
+        if (label.superview != self.view) {
+            [self.view addSubview:label];
+        }
+        AVDisplayCriteria* c = displayManager.preferredDisplayCriteria;
+        label.text = [NSString stringWithFormat:@"Moonlight HDR (%@) : demande %@ | correspondance %@ | bascule en cours %@ | HDR possible %@ | critère posé %@",
+                      etape,
+                      hdr ? @"HDR10" : @"SDR",
+                      displayManager.displayCriteriaMatchingEnabled ? @"oui" : @"NON",
+                      displayManager.displayModeSwitchInProgress ? @"oui" : @"non",
+                      AVPlayer.eligibleForHDRPlayback ? @"oui" : @"NON",
+                      c == nil ? @"aucun" : [NSString stringWithFormat:@"plage %d, %.0f Hz", c.videoDynamicRange, c.refreshRate]];
+        CGRect b = self.view.bounds;
+        CGSize t = [label sizeThatFits:CGSizeMake(b.size.width - 120, CGFLOAT_MAX)];
+        label.frame = CGRectMake((b.size.width - t.width - 40) / 2, b.size.height - t.height - 80, t.width + 40, t.height + 20);
+        label.hidden = NO;
+        [self.view bringSubviewToFront:label];
+        NSDate* fin = [NSDate dateWithTimeIntervalSinceNow:12];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(12.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if ([fin timeIntervalSinceNow] <= 0) label.hidden = YES;
+        });
+    };
+    montrer(@"0 s");
+    for (NSNumber* d in @[@1, @3, @6]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            montrer([NSString stringWithFormat:@"%@ s", d]);
+        });
+    }
+}
+#endif
 
 - (void) setHdrMode:(bool)enabled {
     Log(LOG_I, @"HDR is now: %s", enabled ? "active" : "inactive");
