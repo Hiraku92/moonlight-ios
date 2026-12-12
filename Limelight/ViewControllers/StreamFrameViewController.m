@@ -704,12 +704,17 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
         }
 
         Log(LOG_I, @"Requesting %s display mode at %.2f Hz", hdr ? "HDR10" : "SDR", [_settings.framerate floatValue]);
-        // Clear the previous criteria first, so tvOS sees a new request rather than an update of the current one
-        displayManager.preferredDisplayCriteria = nil;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        // Sunshine may announce the same HDR state several times while its encoder restarts. Asking again for the
+        // same mode while tvOS is still switching cancels the switch, so only ask when the requested mode changes.
+        static int dernierMode = -1;
+        static int demandes = 0;
+        int mode = hdr ? 1 : 0;
+        if (mode != dernierMode || displayManager.preferredDisplayCriteria == nil) {
+            dernierMode = mode;
+            demandes++;
             displayManager.preferredDisplayCriteria = displayCriteria;
-        });
-        [self showDisplayDiagnostic:displayManager requestedHdr:hdr];
+        }
+        [self showDisplayDiagnostic:displayManager requestedHdr:hdr requests:demandes];
     }
     else {
         // Switch back to the default display mode
@@ -720,7 +725,7 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
 
 #if TARGET_OS_TV
 // Diagnostic : montre à l'écran ce que tvOS répond à la demande de mode d'affichage
-- (void) showDisplayDiagnostic:(AVDisplayManager*)displayManager requestedHdr:(BOOL)hdr {
+- (void) showDisplayDiagnostic:(AVDisplayManager*)displayManager requestedHdr:(BOOL)hdr requests:(int)requests {
     void (^montrer)(NSString*) = ^(NSString* etape) {
         static UILabel* label;
         if (label == nil) {
@@ -735,25 +740,32 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
             [self.view addSubview:label];
         }
         AVDisplayCriteria* c = displayManager.preferredDisplayCriteria;
-        label.text = [NSString stringWithFormat:@"Moonlight HDR (%@) : demande %@ | correspondance %@ | bascule en cours %@ | HDR possible %@ | critère posé %@",
-                      etape,
+        UIScreen* ecran = self.view.window.windowScene.screen ?: UIScreen.mainScreen;
+        NSString* edr = @"?";
+        if ([ecran respondsToSelector:NSSelectorFromString(@"currentEDRHeadroom")]) {
+            edr = [NSString stringWithFormat:@"%.2f / %.2f",
+                   [[ecran valueForKey:@"currentEDRHeadroom"] doubleValue],
+                   [ecran respondsToSelector:NSSelectorFromString(@"potentialEDRHeadroom")] ? [[ecran valueForKey:@"potentialEDRHeadroom"] doubleValue] : 0.0];
+        }
+        label.text = [NSString stringWithFormat:@"Moonlight HDR (%@, demande n°%d) : %@ | correspondance %@ | bascule en cours %@ | HDR possible %@ | critère %@ | marge HDR écran %@",
+                      etape, requests,
                       hdr ? @"HDR10" : @"SDR",
                       displayManager.displayCriteriaMatchingEnabled ? @"oui" : @"NON",
                       displayManager.displayModeSwitchInProgress ? @"oui" : @"non",
                       AVPlayer.eligibleForHDRPlayback ? @"oui" : @"NON",
-                      c == nil ? @"aucun" : [NSString stringWithFormat:@"plage %d, %.0f Hz", c.videoDynamicRange, c.refreshRate]];
+                      c == nil ? @"aucun" : [NSString stringWithFormat:@"plage %d, %.0f Hz", c.videoDynamicRange, c.refreshRate], edr];
         CGRect b = self.view.bounds;
         CGSize t = [label sizeThatFits:CGSizeMake(b.size.width - 120, CGFLOAT_MAX)];
         label.frame = CGRectMake((b.size.width - t.width - 40) / 2, b.size.height - t.height - 80, t.width + 40, t.height + 20);
         label.hidden = NO;
         [self.view bringSubviewToFront:label];
-        NSDate* fin = [NSDate dateWithTimeIntervalSinceNow:12];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(12.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        NSDate* fin = [NSDate dateWithTimeIntervalSinceNow:25];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             if ([fin timeIntervalSinceNow] <= 0) label.hidden = YES;
         });
     };
     montrer(@"0 s");
-    for (NSNumber* d in @[@1, @3, @6]) {
+    for (NSNumber* d in @[@1, @3, @6, @10, @15, @20]) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             montrer([NSString stringWithFormat:@"%@ s", d]);
         });
