@@ -662,7 +662,7 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
         // when "Request HDR" is on, and a host-side launcher may drop back to SDR a few seconds later (SDR menu):
         // waiting avoids two needless HDMI renegotiations (two black screens) at the start. SDR is applied at once.
         static NSDate* hdrDepuis = nil;
-        static const NSTimeInterval HDR_STABLE = 20.0;
+        static const NSTimeInterval HDR_STABLE = 2.0;
         if (hdr) {
             if (hdrDepuis == nil) {
                 hdrDepuis = [NSDate date];
