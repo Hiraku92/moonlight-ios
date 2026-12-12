@@ -10,6 +10,7 @@
 #import "MainFrameViewController.h"
 #import "VideoDecoderRenderer.h"
 #import "StreamManager.h"
+#import "Connection.h"
 #import "ControllerSupport.h"
 #import "DataManager.h"
 
@@ -714,7 +715,6 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
             demandes++;
             displayManager.preferredDisplayCriteria = displayCriteria;
         }
-        [self showDisplayDiagnostic:displayManager requestedHdr:hdr requests:demandes];
     }
     else {
         // Switch back to the default display mode
@@ -773,10 +773,133 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
 }
 #endif
 
+#if TARGET_OS_TV
+static BOOL banHdrFait = NO;
+
+// Banc d'essai : essaie plusieurs façons de demander le HDR10 à tvOS, l'une après l'autre,
+// et affiche à l'écran le numéro de l'essai en cours et ce que tvOS en dit.
+- (void) lancerBancHdr {
+    UIWindow* window = self.view.window;
+    if (window == nil) return;
+    AVDisplayManager* dm = [window avDisplayManager];
+    float fps = [_settings.framerate floatValue];
+    int w = [_settings.width intValue], h = [_settings.height intValue];
+
+    UILabel* titre = [[UILabel alloc] init];
+    titre.numberOfLines = 0;
+    titre.font = [UIFont boldSystemFontOfSize:44];
+    titre.textColor = [UIColor whiteColor];
+    titre.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.75];
+    titre.textAlignment = NSTextAlignmentCenter;
+    UILabel* bilan = [[UILabel alloc] init];
+    bilan.numberOfLines = 0;
+    bilan.font = [UIFont monospacedSystemFontOfSize:24 weight:UIFontWeightMedium];
+    bilan.textColor = [UIColor whiteColor];
+    bilan.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.75];
+    [self.view addSubview:titre];
+    [self.view addSubview:bilan];
+    NSMutableString* journal = [NSMutableString string];
+
+    __block int debuts = 0, fins = 0;
+    id o1 = [[NSNotificationCenter defaultCenter] addObserverForName:AVDisplayManagerModeSwitchStartNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification* n) { debuts++; }];
+    id o2 = [[NSNotificationCenter defaultCenter] addObserverForName:AVDisplayManagerModeSwitchEndNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification* n) { fins++; }];
+
+    AVDisplayCriteria* (^synthetique)(float) = ^AVDisplayCriteria*(float rate) {
+        NSDictionary* ext = @{
+            (__bridge NSString*)kCMFormatDescriptionExtension_ColorPrimaries: (__bridge NSString*)kCMFormatDescriptionColorPrimaries_ITU_R_2020,
+            (__bridge NSString*)kCMFormatDescriptionExtension_TransferFunction: (__bridge NSString*)kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ,
+            (__bridge NSString*)kCMFormatDescriptionExtension_YCbCrMatrix: (__bridge NSString*)kCMFormatDescriptionYCbCrMatrix_ITU_R_2020,
+        };
+        CMVideoFormatDescriptionRef d = NULL;
+        if (CMVideoFormatDescriptionCreate(kCFAllocatorDefault, kCMVideoCodecType_HEVC, w, h, (__bridge CFDictionaryRef)ext, &d) != noErr || d == NULL) return nil;
+        AVDisplayCriteria* c = [[AVDisplayCriteria alloc] initWithRefreshRate:rate formatDescription:d];
+        CFRelease(d);
+        return c;
+    };
+    NSArray* essais = @[
+        @[@"description HEVC PQ, 60 Hz (version actuelle)", ^{ return synthetique(fps); }],
+        @[@"description réelle du flux (comme Kodi), 60 Hz", ^AVDisplayCriteria*{
+            CMVideoFormatDescriptionRef d = MLCopyCurrentFormatDescription();
+            if (d == NULL) return nil;
+            AVDisplayCriteria* c = [[AVDisplayCriteria alloc] initWithRefreshRate:fps formatDescription:d];
+            CFRelease(d);
+            return c; }],
+        @[@"description HEVC PQ, 24 Hz (comme un film)", ^{ return synthetique(24.0f); }],
+        @[@"description HEVC PQ, 30 Hz", ^{ return synthetique(30.0f); }],
+        @[@"ancienne méthode privée, plage 4, 60 Hz", ^{ return [[AVDisplayCriteria alloc] initWithRefreshRate:fps videoDynamicRange:4]; }],
+        @[@"description HEVC PQ, sans fréquence", ^{ return synthetique(0.0f); }],
+    ];
+
+    void (^placer)(void) = ^{
+        CGRect b = self.view.bounds;
+        CGSize t1 = [titre sizeThatFits:CGSizeMake(b.size.width - 160, CGFLOAT_MAX)];
+        titre.frame = CGRectMake((b.size.width - t1.width - 60) / 2, 60, t1.width + 60, t1.height + 30);
+        CGSize t2 = [bilan sizeThatFits:CGSizeMake(b.size.width - 160, CGFLOAT_MAX)];
+        bilan.frame = CGRectMake(80, b.size.height - t2.height - 60, b.size.width - 160, t2.height + 20);
+        [self.view bringSubviewToFront:titre];
+        [self.view bringSubviewToFront:bilan];
+    };
+    NSString* (^marge)(void) = ^NSString*{
+        UIScreen* e = self.view.window.windowScene.screen ?: UIScreen.mainScreen;
+        if (![e respondsToSelector:NSSelectorFromString(@"potentialEDRHeadroom")]) return @"?";
+        return [NSString stringWithFormat:@"%.2f", [[e valueForKey:@"potentialEDRHeadroom"] doubleValue]];
+    };
+
+    const double PAUSE = 4.0, ATTENTE = 11.0, PAS = PAUSE + ATTENTE;
+    for (NSUInteger i = 0; i < essais.count; i++) {
+        NSString* nom = essais[i][0];
+        AVDisplayCriteria* (^fabrique)(void) = essais[i][1];
+        double t0 = 2.0 + i * PAS;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(t0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            dm.preferredDisplayCriteria = nil;
+            titre.text = [NSString stringWithFormat:@"Essai %lu / %lu : retour au mode normal…", (unsigned long)i + 1, (unsigned long)essais.count];
+            placer();
+        });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((t0 + PAUSE) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            debuts = 0; fins = 0;
+            AVDisplayCriteria* c = fabrique();
+            dm.preferredDisplayCriteria = c;
+            titre.text = [NSString stringWithFormat:@"ESSAI %lu / %lu\n%@\nLe logo HDR apparaît-il ?", (unsigned long)i + 1, (unsigned long)essais.count, nom];
+            if (c == nil) titre.text = [titre.text stringByAppendingString:@"\n(critère impossible à créer)"];
+            placer();
+        });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((t0 + PAUSE + ATTENTE - 0.5) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            AVDisplayCriteria* c = dm.preferredDisplayCriteria;
+            [journal appendFormat:@"%lu. %@ : critère %@ | bascules %d/%d | en cours %@ | marge %@\n",
+                (unsigned long)i + 1, nom,
+                c == nil ? @"aucun" : [NSString stringWithFormat:@"plage %d %.0f Hz", c.videoDynamicRange, c.refreshRate],
+                debuts, fins, dm.displayModeSwitchInProgress ? @"oui" : @"non", marge()];
+            bilan.text = journal;
+            placer();
+        });
+    }
+    double fin = 2.0 + essais.count * PAS;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(fin * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        titre.text = @"Banc d'essai terminé : prends le bilan en photo";
+        placer();
+        [[NSNotificationCenter defaultCenter] removeObserver:o1];
+        [[NSNotificationCenter defaultCenter] removeObserver:o2];
+        [self updatePreferredDisplayMode:YES];
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((fin + 90) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [titre removeFromSuperview];
+        [bilan removeFromSuperview];
+    });
+}
+#endif
+
 - (void) setHdrMode:(bool)enabled {
     Log(LOG_I, @"HDR is now: %s", enabled ? "active" : "inactive");
     dispatch_async(dispatch_get_main_queue(), ^{
         [self updatePreferredDisplayMode:YES];
+#if TARGET_OS_TV
+        if (enabled && !banHdrFait) {
+            banHdrFait = YES;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                [self lancerBancHdr];
+            });
+        }
+#endif
     });
 }
 

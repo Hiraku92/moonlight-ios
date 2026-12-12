@@ -47,6 +47,12 @@ static int audioFrameSize;
 
 static VideoDecoderRenderer* renderer;
 
+CMVideoFormatDescriptionRef MLCopyCurrentFormatDescription(void)
+{
+    VideoDecoderRenderer* r = renderer;
+    return r != nil ? [r copyFormatDescription] : NULL;
+}
+
 int DrDecoderSetup(int videoFormat, int width, int height, int redrawRate, void* context, int drFlags)
 {
     [renderer setupWithVideoFormat:videoFormat width:width height:height frameRate:redrawRate];

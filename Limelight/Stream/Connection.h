@@ -23,6 +23,8 @@ typedef struct {
     int minHostProcessingLatency;
 } video_stats_t;
 
+CMVideoFormatDescriptionRef MLCopyCurrentFormatDescription(void) CF_RETURNS_RETAINED;
+
 @interface Connection : NSOperation <NSStreamDelegate>
 
 -(id) initWithConfig:(StreamConfiguration*)config renderer:(VideoDecoderRenderer*)myRenderer connectionCallbacks:(id<ConnectionCallbacks>)callbacks;

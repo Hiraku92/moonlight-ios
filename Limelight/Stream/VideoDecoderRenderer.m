@@ -640,6 +640,14 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
     return DR_OK;
 }
 
+- (CMVideoFormatDescriptionRef)copyFormatDescription {
+    CMVideoFormatDescriptionRef desc = formatDesc;
+    if (desc != NULL) {
+        CFRetain(desc);
+    }
+    return desc;
+}
+
 - (void)setHdrMode:(BOOL)enabled {
     SS_HDR_METADATA hdrMetadata;
     
