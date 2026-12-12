@@ -22,6 +22,7 @@
 #import <AVFoundation/AVDisplayCriteria.h>
 #import <AVKit/AVDisplayManager.h>
 #import <AVKit/UIWindow.h>
+#import <CoreMedia/CoreMedia.h>
 #endif
 
 @interface AVDisplayCriteria()
@@ -654,17 +655,54 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
     
     // This logic comes from Kodi and MrMC
     if (streamActive) {
-        int dynamicRange;
-        
-        if (LiGetCurrentHostDisplayHdrMode()) {
-            dynamicRange = 2; // HDR10
+        BOOL hdr = LiGetCurrentHostDisplayHdrMode();
+        AVDisplayCriteria* displayCriteria = nil;
+
+        // The private -initWithRefreshRate:videoDynamicRange: initializer (from Kodi and MrMC) still switches the
+        // display back to SDR, but current tvOS releases no longer switch an SDR display to HDR10 with it.
+        // tvOS 17 added a public initializer that takes a format description: describe the stream the same way
+        // a video player describes an HEVC HDR10 or SDR asset, so tvOS matches the dynamic range like it does for them.
+        if (@available(tvOS 17.0, *)) {
+            NSDictionary* extensions;
+            if (hdr) {
+                extensions = @{
+                    (__bridge NSString*)kCMFormatDescriptionExtension_ColorPrimaries: (__bridge NSString*)kCMFormatDescriptionColorPrimaries_ITU_R_2020,
+                    (__bridge NSString*)kCMFormatDescriptionExtension_TransferFunction: (__bridge NSString*)kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ,
+                    (__bridge NSString*)kCMFormatDescriptionExtension_YCbCrMatrix: (__bridge NSString*)kCMFormatDescriptionYCbCrMatrix_ITU_R_2020,
+                    (__bridge NSString*)kCMFormatDescriptionExtension_BitsPerComponent: @10,
+                };
+            }
+            else {
+                extensions = @{
+                    (__bridge NSString*)kCMFormatDescriptionExtension_ColorPrimaries: (__bridge NSString*)kCMFormatDescriptionColorPrimaries_ITU_R_709_2,
+                    (__bridge NSString*)kCMFormatDescriptionExtension_TransferFunction: (__bridge NSString*)kCMFormatDescriptionTransferFunction_ITU_R_709_2,
+                    (__bridge NSString*)kCMFormatDescriptionExtension_YCbCrMatrix: (__bridge NSString*)kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2,
+                };
+            }
+
+            CMVideoFormatDescriptionRef formatDescription = NULL;
+            OSStatus status = CMVideoFormatDescriptionCreate(kCFAllocatorDefault,
+                                                             kCMVideoCodecType_HEVC,
+                                                             [_settings.width intValue],
+                                                             [_settings.height intValue],
+                                                             (__bridge CFDictionaryRef)extensions,
+                                                             &formatDescription);
+            if (status == noErr && formatDescription != NULL) {
+                displayCriteria = [[AVDisplayCriteria alloc] initWithRefreshRate:[_settings.framerate floatValue]
+                                                               formatDescription:formatDescription];
+                CFRelease(formatDescription);
+            }
+            else {
+                Log(LOG_W, @"CMVideoFormatDescriptionCreate() failed: %d", (int)status);
+            }
         }
-        else {
-            dynamicRange = 0; // SDR
+
+        if (displayCriteria == nil) {
+            displayCriteria = [[AVDisplayCriteria alloc] initWithRefreshRate:[_settings.framerate floatValue]
+                                                           videoDynamicRange:hdr ? 2 : 0];
         }
-        
-        AVDisplayCriteria* displayCriteria = [[AVDisplayCriteria alloc] initWithRefreshRate:[_settings.framerate floatValue]
-                                                                          videoDynamicRange:dynamicRange];
+
+        Log(LOG_I, @"Requesting %s display mode at %.2f Hz", hdr ? "HDR10" : "SDR", [_settings.framerate floatValue]);
         displayManager.preferredDisplayCriteria = displayCriteria;
     }
     else {

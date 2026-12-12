@@ -1,0 +1,51 @@
+name: Apple TV (ipa)
+
+on:
+  push:
+    branches: [hdr-apple-tv]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          xcodebuild -version
+
+      - name: Download dependencies
+        run: python3 setup-deps.py
+
+      - name: Download tvOS platform
+        run: xcodebuild -downloadPlatform tvOS || true
+
+      - name: Build (unsigned)
+        run: |
+          xcodebuild -project Moonlight.xcodeproj -scheme "Moonlight TV" -configuration Release \
+            -sdk appletvos -destination 'generic/platform=tvOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+
+      - name: Package ipa
+        run: |
+          APP=$(find build/Build/Products/Release-appletvos -maxdepth 1 -name "*.app" | head -1)
+          echo "$APP"
+          mkdir Payload && cp -R "$APP" Payload/
+          zip -qry MoonlightTV-HDR.ipa Payload
+          ls -l MoonlightTV-HDR.ipa
+
+      - name: Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: hdr-${{ github.run_number }}
+          name: Moonlight TV HDR ${{ github.run_number }}
+          body: Moonlight pour Apple TV, demande HDR10 / SDR par AVDisplayCriteria initWithRefreshRate:formatDescription:.
+          files: MoonlightTV-HDR.ipa
