@@ -774,7 +774,7 @@ static const CGFloat MIN_EXIT_SWIPE_DISTANCE = 100;
 #endif
 
 #if TARGET_OS_TV
-static BOOL banHdrFait = NO;
+static BOOL banHdrFait = NO; // banc n° 2 : variantes à 60 Hz
 
 // Banc d'essai : essaie plusieurs façons de demander le HDR10 à tvOS, l'une après l'autre,
 // et affiche à l'écran le numéro de l'essai en cours et ce que tvOS en dit.
@@ -816,18 +816,30 @@ static BOOL banHdrFait = NO;
         CFRelease(d);
         return c;
     };
+    AVDisplayCriteria* (^avecCodec)(float, CMVideoCodecType, CFStringRef) = ^AVDisplayCriteria*(float rate, CMVideoCodecType codec, CFStringRef transfert) {
+        NSDictionary* ext = @{
+            (__bridge NSString*)kCMFormatDescriptionExtension_ColorPrimaries: (__bridge NSString*)kCMFormatDescriptionColorPrimaries_ITU_R_2020,
+            (__bridge NSString*)kCMFormatDescriptionExtension_TransferFunction: (__bridge NSString*)transfert,
+            (__bridge NSString*)kCMFormatDescriptionExtension_YCbCrMatrix: (__bridge NSString*)kCMFormatDescriptionYCbCrMatrix_ITU_R_2020,
+        };
+        CMVideoFormatDescriptionRef d = NULL;
+        if (CMVideoFormatDescriptionCreate(kCFAllocatorDefault, codec, w, h, (__bridge CFDictionaryRef)ext, &d) != noErr || d == NULL) return nil;
+        AVDisplayCriteria* c = [[AVDisplayCriteria alloc] initWithRefreshRate:rate formatDescription:d];
+        CFRelease(d);
+        return c;
+    };
     NSArray* essais = @[
-        @[@"description HEVC PQ, 60 Hz (version actuelle)", ^{ return synthetique(fps); }],
-        @[@"description réelle du flux (comme Kodi), 60 Hz", ^AVDisplayCriteria*{
-            CMVideoFormatDescriptionRef d = MLCopyCurrentFormatDescription();
-            if (d == NULL) return nil;
-            AVDisplayCriteria* c = [[AVDisplayCriteria alloc] initWithRefreshRate:fps formatDescription:d];
-            CFRelease(d);
-            return c; }],
-        @[@"description HEVC PQ, 24 Hz (comme un film)", ^{ return synthetique(24.0f); }],
-        @[@"description HEVC PQ, 30 Hz", ^{ return synthetique(30.0f); }],
-        @[@"ancienne méthode privée, plage 4, 60 Hz", ^{ return [[AVDisplayCriteria alloc] initWithRefreshRate:fps videoDynamicRange:4]; }],
-        @[@"description HEVC PQ, sans fréquence", ^{ return synthetique(0.0f); }],
+        @[@"HDR10 à 59,94 Hz", ^{ return synthetique(59.94f); }],
+        @[@"HDR10 à 50 Hz", ^{ return synthetique(50.0f); }],
+        @[@"Dolby Vision à 60 Hz", ^{ return avecCodec(fps, kCMVideoCodecType_DolbyVisionHEVC, kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ); }],
+        @[@"HLG à 60 Hz", ^{ return avecCodec(fps, kCMVideoCodecType_HEVC, kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG); }],
+        @[@"HDR10 à 30 Hz, puis 60 Hz au bout de 5 s", ^{
+            AVDisplayCriteria* c30 = synthetique(30.0f);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                dm.preferredDisplayCriteria = synthetique(fps);
+            });
+            return c30; }],
+        @[@"HDR10 sans fréquence (rappel de l'essai 6 d'avant)", ^{ return synthetique(0.0f); }],
     ];
 
     void (^placer)(void) = ^{
@@ -841,8 +853,10 @@ static BOOL banHdrFait = NO;
     };
     NSString* (^marge)(void) = ^NSString*{
         UIScreen* e = self.view.window.windowScene.screen ?: UIScreen.mainScreen;
-        if (![e respondsToSelector:NSSelectorFromString(@"potentialEDRHeadroom")]) return @"?";
-        return [NSString stringWithFormat:@"%.2f", [[e valueForKey:@"potentialEDRHeadroom"] doubleValue]];
+        NSString* hdrMarge = @"?";
+        if ([e respondsToSelector:NSSelectorFromString(@"potentialEDRHeadroom")])
+            hdrMarge = [NSString stringWithFormat:@"%.2f", [[e valueForKey:@"potentialEDRHeadroom"] doubleValue]];
+        return [NSString stringWithFormat:@"%@ | sortie %ld Hz", hdrMarge, (long)e.maximumFramesPerSecond];
     };
 
     const double PAUSE = 4.0, ATTENTE = 11.0, PAS = PAUSE + ATTENTE;
